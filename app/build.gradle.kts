@@ -3,13 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-val tag = System.getenv("VERSION")?.removePrefix("v") ?: "3.0.0"
+val tag = System.getenv("VERSION")?.removePrefix("v") ?: "3.1.0"
 val keystore = System.getenv("KEYSTORE_FILE")
 android {
-    namespace = "app.smartsaver"
+    namespace = "app.ripcore"
     compileSdk = 35
     defaultConfig {
-        applicationId = "app.smartsaver"
+        applicationId = "app.ripcore"
         minSdk = 29
         targetSdk = 35
         versionName = tag
@@ -21,7 +21,7 @@ android {
         if (keystore != null) create("release") {
             storeFile = file(keystore)
             storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = "smartsaver"
+            keyAlias = "ripcore"
             keyPassword = System.getenv("KEYSTORE_PASSWORD")
         }
     }

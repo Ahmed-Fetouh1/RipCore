@@ -22,7 +22,7 @@ Save only content you own or have permission to keep, and follow each platform's
 **Ahmed Fetouh** (BatMan.EG): [Instagram](https://www.instagram.com/core.f80/) · [LinkedIn](https://www.linkedin.com/in/ahmed-fetouh/) · [GitHub](https://github.com/Ahmed-Fetouh1)
 
 ## Make a signing key (once, Windows PowerShell with a JDK installed)
-    keytool -genkeypair -keystore key.jks -alias smartsaver -keyalg RSA -keysize 2048 -validity 10000
+    keytool -genkeypair -keystore key.jks -alias ripcore -keyalg RSA -keysize 2048 -validity 10000
     [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\key.jks")) | Set-Clipboard
 
 In GitHub, open Settings → Secrets and variables → Actions. Add `KEYSTORE_B64` (paste) and `KEYSTORE_PASSWORD`.
