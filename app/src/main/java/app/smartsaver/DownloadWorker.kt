@@ -18,6 +18,7 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.CookieManager
 import org.json.JSONObject
+import android.webkit.WebSettings
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -30,7 +31,9 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
             setForeground(info(0))
             Engine.ready(applicationContext)
             try { fetch(url, mode, dir) } catch (e: Exception) {
-                if (isStopped) throw e
+                Report.log(applicationContext, "$url [$mode] ${e.message}")
+                val last = applicationContext.getSharedPreferences("s", Context.MODE_PRIVATE).getLong("updated", 0)
+                if (isStopped || friendly(e.message ?: "").startsWith("This post") || System.currentTimeMillis() - last < 3_600_000L) throw e
                 dir.listFiles()?.forEach { it.delete() }
                 Engine.ready(applicationContext, force = true)
                 fetch(url, mode, dir)
@@ -42,6 +45,7 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
             done(msg, saved.first())
             Result.success(workDataOf("msg" to msg, "uri" to saved.first().first.toString(), "type" to saved.first().second))
         } catch (e: Exception) {
+            Report.log(applicationContext, "$url [$mode] ${e.message}")
             val msg = friendly(e.message ?: "")
             done(msg, null)
             Result.failure(workDataOf("msg" to msg))
@@ -50,39 +54,74 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
 
     private fun friendly(e: String) = when {
         listOf("login", "sign in", "cookies", "401", "403").any { e.contains(it, true) } ->
-            "This post needs sign-in, or the site blocked the request. Open SmartSaver, sign in and try again."
+            "This post needs sign-in, or the site blocked the request. Open RipCore, sign in and try again."
         e.contains("Unsupported URL", true) -> "This kind of link isn't supported. Share the post or reel itself."
         e.contains("resolve host", true) || e.contains("timed out", true) -> "No connection. Check your internet."
         else -> "Download failed: " + (e.lines().lastOrNull { it.startsWith("ERROR") } ?: e).take(140)
     }
 
+    private fun find(pattern: String, s: String) = Regex(pattern).find(s)?.groupValues
+
     private fun fetch(link: String, mode: String, dir: File) {
         var url = link
-        if ("instagram.com/share" in url) url = open(url).let { it.responseCode; it.url.toString() }
-        val code = Regex("""instagram\.com/(?:[^/]+/)?(?:p|reel|reels|tv)/(?!audio)([\w-]+)""").find(url)?.groupValues?.get(1)
-        if (code != null && Engine.cookies(applicationContext) != null) instagram(code, mode, dir)
-        else if (mode == "photo") photo(url, dir)
-        else try { media(url, mode, dir, "%(title).80B [%(id)s]") } catch (e: Exception) {
-            val noVideo = listOf("no video", "Unsupported URL", "No video formats").any { e.message.orEmpty().contains(it, true) }
-            if (mode == "auto" && noVideo) photo(url, dir) else throw e
+        if ("instagram.com/share" in url || "facebook.com/share" in url || "fb.watch" in url) url = resolve(url)
+        val audio = find("""instagram\.com/reels/audio/(\d+)""", url)
+        val highlight = find("""instagram\.com/stories/highlights/(\d+)""", url)
+        val story = find("""instagram\.com/stories/([\w.]+)(?:/(\d+))?""", url)
+        val code = find("""instagram\.com/(?:[^/]+/)?(?:p|reel|reels|tv)/(?!audio)([\w-]+)""", url)?.get(1)
+        val signedIn = Engine.cookies(applicationContext) != null
+        if ((audio != null || highlight != null || story != null) && !signedIn) error("login required")
+        when {
+            audio != null -> sound(audio[1], mode, dir)
+            highlight != null -> reel("highlight:${highlight[1]}", mode, dir)
+            story != null && story[2].isNotEmpty() -> items(api("media/${story[2]}/info/"), mode, dir)
+            story != null -> reel(api("users/web_profile_info/?username=${story[1]}").getJSONObject("data").getJSONObject("user").getString("id"), mode, dir)
+            code != null && signedIn -> {
+                val abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+                val pk = code.take(11).fold(java.math.BigInteger.ZERO) { n, ch -> n.shiftLeft(6) + abc.indexOf(ch).toBigInteger() }
+                items(api("media/$pk/info/"), mode, dir)
+            }
+            mode == "photo" -> if ("facebook.com" in url) facebookPhotos(url, dir) else photo(url, dir)
+            else -> try { media(url, mode, dir, "%(title).80B [%(id)s]") } catch (e: Exception) {
+                val noVideo = listOf("no video", "Unsupported URL", "No video formats", "Cannot parse").any { e.message.orEmpty().contains(it, true) }
+                if (mode != "auto" || !noVideo) throw e
+                if ("facebook.com" in url) facebookPhotos(url, dir) else photo(url, dir)
+            }
         }
     }
 
-    // Signed-in Instagram: every photo and video of a post at the largest size
-    private fun instagram(code: String, mode: String, dir: File) {
-        val abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-        val pk = code.take(11).fold(java.math.BigInteger.ZERO) { n, ch -> n.shiftLeft(6) + abc.indexOf(ch).toBigInteger() }
-        val c = open("https://www.instagram.com/api/v1/media/$pk/info/")
-        c.setRequestProperty("Cookie", CookieManager.getInstance().getCookie("https://www.instagram.com"))
+    private fun resolve(u: String) = open(u).let { it.responseCode; it.url.toString() }
+
+    private fun api(path: String, body: String? = null): JSONObject {
+        val cookie = CookieManager.getInstance().getCookie("https://www.instagram.com") ?: error("login required")
+        val c = open("https://www.instagram.com/api/v1/$path")
+        c.setRequestProperty("User-Agent", WebSettings.getDefaultUserAgent(applicationContext))
+        c.setRequestProperty("Cookie", cookie)
         c.setRequestProperty("X-IG-App-ID", "936619743392459")
-        check(c.responseCode == 200) { "login required (${c.responseCode})" }
-        val item = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("items").getJSONObject(0)
-        val list = item.optJSONArray("carousel_media")
-        val all = if (list == null) listOf(item) else (0 until list.length()).map { list.getJSONObject(it) }
+        if (body != null) {
+            c.setRequestProperty("X-CSRFToken", find("""csrftoken=([^;]+)""", cookie)?.get(1) ?: "")
+            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            c.doOutput = true
+            c.outputStream.use { it.write(body.toByteArray()) }
+        }
+        check(c.responseCode == 200) { "Instagram error ${c.responseCode} on ${path.substringBefore('?')}: " + c.errorStream?.bufferedReader()?.readText()?.take(200) }
+        return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+    }
+
+    private fun reel(id: String, mode: String, dir: File) =
+        items(api("feed/reels_media/?reel_ids=$id").getJSONObject("reels").getJSONObject(id), mode, dir)
+
+    private fun items(json: JSONObject, mode: String, dir: File) {
+        val top = json.getJSONArray("items")
+        val all = (0 until top.length()).flatMap { i ->
+            val item = top.getJSONObject(i)
+            val more = item.optJSONArray("carousel_media")
+            if (more == null) listOf(item) else (0 until more.length()).map { more.getJSONObject(it) }
+        }
         val audio = mode == "mp3" || mode == "m4a"
         all.forEachIndexed { i, m ->
             val video = m.optJSONArray("video_versions")
-            val name = "instagram_${code}_${i + 1}"
+            val name = "instagram_${m.optString("pk")}_${i + 1}"
             if (video != null) {
                 val v = video.getJSONObject(0).getString("url")
                 if (audio) media(v, mode, dir, name) else save(v, File(dir, "$name.mp4"))
@@ -90,11 +129,37 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
         }
     }
 
+    private fun sound(id: String, mode: String, dir: File) {
+        val meta = api("clips/music/", "audio_cluster_id=$id&original_sound_audio_asset_id=$id&tab_type=clips&max_id=").getJSONObject("metadata")
+        val info = meta.optJSONObject("original_sound_info") ?: meta.optJSONObject("music_info")?.optJSONObject("music_asset_info")
+        val u = info?.optString("progressive_download_url").orEmpty()
+        check(u.startsWith("http")) { "Instagram does not provide a file for this sound" }
+        if (mode == "mp3") media(u, mode, dir, "sound_$id") else save(u, File(dir, "sound_$id.m4a"))
+    }
+
+    private fun facebookPhotos(url: String, dir: File) {
+        val c = open(url)
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
+        c.setRequestProperty("Accept", "text/html")
+        c.setRequestProperty("Sec-Fetch-Mode", "navigate")
+        CookieManager.getInstance().getCookie("https://www.facebook.com")?.let { c.setRequestProperty("Cookie", it) }
+        val html = c.inputStream.bufferedReader().use { it.readText() }
+        val start = html.indexOf("all_subattachments")
+        val part = if (start < 0) html else html.substring(start, minOf(html.length, start + 300_000))
+        var found = Regex(""""(?:viewer_image|photo_image)":\{[^{}]*?"uri":"([^"]+)"""").findAll(part)
+            .map { it.groupValues[1].replace("\\/", "/").replace("\\u0025", "%").replace("\\u0026", "&") }
+            .distinctBy { it.substringBefore('?').substringAfterLast('/') }.toList()
+        if (start < 0) found = found.take(1)
+        if (found.isEmpty()) return photo(url, dir)
+        found.forEachIndexed { i, u -> save(u, File(dir, "facebook_${System.currentTimeMillis()}_${i + 1}.jpg")) }
+    }
+
     private fun media(url: String, mode: String, dir: File, name: String) {
         val r = YoutubeDLRequest(url)
         r.addOption("-o", "${dir.absolutePath}/$name.%(ext)s")
         r.addOption("--no-playlist")
         r.addOption("--no-mtime")
+        r.addOption("--concurrent-fragments", "8")
         Engine.cookies(applicationContext)?.let { r.addOption("--cookies", it.absolutePath) }
         if (mode == "mp3" || mode == "m4a") { r.addOption("-x"); r.addOption("--audio-format", mode) }
         else {
@@ -136,7 +201,7 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
         val v = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
             put(MediaStore.MediaColumns.MIME_TYPE, type)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/SmartSaver")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/RipCore")
         }
         val cr = applicationContext.contentResolver
         val uri = cr.insert(store, v) ?: error("Cannot save file")
@@ -146,8 +211,8 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
 
     private fun done(msg: String, file: Pair<Uri, String>?) {
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("done", "Finished", NotificationManager.IMPORTANCE_HIGH))
-        val n = NotificationCompat.Builder(applicationContext, "done").setSmallIcon(R.drawable.ic_save)
+        nm.createNotificationChannel(NotificationChannel("done2", "Finished", NotificationManager.IMPORTANCE_HIGH).apply { setShowBadge(false) })
+        val n = NotificationCompat.Builder(applicationContext, "done2").setSmallIcon(R.drawable.ic_save)
             .setContentTitle(if (file != null) "Download complete" else "Download failed")
             .setContentText(msg).setStyle(NotificationCompat.BigTextStyle().bigText(msg)).setAutoCancel(true)
         if (file != null) n.setContentIntent(PendingIntent.getActivity(applicationContext, id.hashCode(),
@@ -158,8 +223,8 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
 
     private fun info(p: Int): ForegroundInfo {
         applicationContext.getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("dl", "Downloads", NotificationManager.IMPORTANCE_LOW))
-        val n = NotificationCompat.Builder(applicationContext, "dl").setSmallIcon(R.drawable.ic_save)
+            .createNotificationChannel(NotificationChannel("dl2", "Downloads", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+        val n = NotificationCompat.Builder(applicationContext, "dl2").setSmallIcon(R.drawable.ic_save)
             .setContentTitle("Downloading").setProgress(100, p, true).setOngoing(true).build()
         return ForegroundInfo(id.hashCode(), n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }

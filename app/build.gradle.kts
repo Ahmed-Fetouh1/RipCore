@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-val tag = System.getenv("GITHUB_REF_NAME")?.takeIf { it.startsWith("v") }?.drop(1) ?: "2.0.0"
+val tag = System.getenv("VERSION")?.removePrefix("v") ?: "3.0.0"
 val keystore = System.getenv("KEYSTORE_FILE")
 android {
     namespace = "app.smartsaver"

@@ -54,9 +54,11 @@ class SheetActivity : ComponentActivity() {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val l = link
                     val id = job
-                    if (l == null) Text("Copy a link first, then tap SmartSaver again.")
+                    if (l == null) Text("Copy a link first, then tap RipCore again.")
                     else if (id == null) {
                         val kind = when {
+                            "/stories/" in l -> "Story"
+                            "/audio/" in l -> "Audio"
                             "/reel" in l || "/shorts/" in l -> "Reel"
                             "youtu" in l || "/watch" in l || "/videos/" in l -> "Video"
                             "/p/" in l -> "Post"

@@ -5,6 +5,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import android.app.NotificationManager
+import android.provider.MediaStore
+import android.provider.Settings
+import kotlin.concurrent.thread
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -30,7 +34,29 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+        thread { runCatching { Engine.ready(this) } }
         setContent { SaverTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
+    }
+
+    // Opening the app clears notifications, the icon badge and finished entries
+    override fun onResume() {
+        super.onResume()
+        getSystemService(NotificationManager::class.java).cancelAll()
+        WorkManager.getInstance(this).pruneWork()
+    }
+
+    private fun web(u: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+    private fun enc(s: String) = Uri.encode(s)
+    private val repo get() = BuildConfig.REPO.ifEmpty { "Ahmed-Fetouh1/RipCore" }
+
+    private fun exportReport() {
+        val text = Report.text(this)
+        val v = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "ripcore-report.txt")
+            put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+        }
+        contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)?.let { u -> contentResolver.openOutputStream(u)?.use { it.write(text.toByteArray()) } }
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Send report"))
     }
 
     private fun paste() {
@@ -57,7 +83,7 @@ class MainActivity : ComponentActivity() {
         val jobs by remember { WorkManager.getInstance(this).getWorkInfosByTagFlow("dl") }.collectAsState(emptyList())
         Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("SmartSaver", style = MaterialTheme.typography.headlineLarge)
+            Text("RipCore", style = MaterialTheme.typography.headlineLarge)
             OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), label = { Text("Link") }, maxLines = 3)
             FilledTonalButton({ paste() }, Modifier.fillMaxWidth()) { Text("Paste link") }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -66,14 +92,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Button({ download(mode) }, Modifier.fillMaxWidth().height(56.dp)) { Text("Download") }
-            jobs.takeLast(5).forEach { j ->
-                if (!j.state.isFinished) {
-                    LinearProgressIndicator({ j.progress.getInt("p", 0) / 100f }, Modifier.fillMaxWidth())
-                    TextButton({
-                        YoutubeDL.getInstance().destroyProcessById(j.id.toString())
-                        WorkManager.getInstance(this@MainActivity).cancelWorkById(j.id)
-                    }) { Text("Cancel") }
-                } else j.outputData.getString("msg")?.let { Text(it) }
+            jobs.filter { !it.state.isFinished }.forEach { j ->
+                LinearProgressIndicator({ j.progress.getInt("p", 0) / 100f }, Modifier.fillMaxWidth())
+                TextButton({
+                    YoutubeDL.getInstance().destroyProcessById(j.id.toString())
+                    WorkManager.getInstance(this@MainActivity).cancelWorkById(j.id)
+                }) { Text("Cancel") }
             }
             HorizontalDivider()
             Text("Sign in (needed for most Instagram posts)")
@@ -81,7 +105,6 @@ class MainActivity : ComponentActivity() {
                 OutlinedButton({ signIn("https://www.instagram.com/accounts/login/") }) { Text("Instagram") }
                 OutlinedButton({ signIn("https://m.facebook.com/login/") }) { Text("Facebook") }
             }
-            TextButton({ WorkManager.getInstance(this@MainActivity).pruneWork() }) { Text("Clear download list") }
             Text("Settings", style = MaterialTheme.typography.titleLarge)
             Row {
                 Text("Download shared and tile links right away", Modifier.weight(1f))
@@ -93,16 +116,51 @@ class MainActivity : ComponentActivity() {
                 toast(if (ok) "Engine is up to date" else "Engine update failed")
             } }) { Text("Update download engine") }
             OutlinedButton({ scope.launch { checkApp() } }) { Text("Check for app update") }
+            HorizontalDivider()
+            Text("Help and ideas", style = MaterialTheme.typography.titleLarge)
+            OutlinedButton({ exportReport() }) { Text("Export problem report") }
+            OutlinedButton({ web("https://github.com/$repo/issues/new?title=Problem&body=" + enc(Report.text(this@MainActivity).takeLast(3000))) }) { Text("Report a problem on GitHub") }
+            OutlinedButton({ web("https://github.com/$repo/issues/new?labels=enhancement&title=" + enc("Idea: ") + "&body=" + enc("What should RipCore do?\n\n")) }) { Text("💡 Suggest a feature") }
+            HorizontalDivider()
+            Text("Developed by Ahmed Fetouh · BatMan.EG", style = MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Instagram" to "https://www.instagram.com/core.f80/", "LinkedIn" to "https://www.linkedin.com/in/ahmed-fetouh/",
+                    "GitHub" to "https://github.com/Ahmed-Fetouh1").forEach { (n, u) -> FilledTonalButton({ web(u) }) { Text(n) } }
+            }
             Text("Version ${BuildConfig.VERSION_NAME}")
         }
     }
 
     private suspend fun checkApp() {
-        if (BuildConfig.REPO.isEmpty()) return toast("This build has no GitHub project set")
-        val latest = withContext(Dispatchers.IO) { runCatching {
-            JSONObject(URL("https://api.github.com/repos/${BuildConfig.REPO}/releases/latest").readText())
-        }.getOrNull() } ?: return toast("No published release found yet")
-        if (latest.getString("tag_name").removePrefix("v") == BuildConfig.VERSION_NAME) toast("You have the latest version")
-        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latest.getString("html_url"))))
+        if (!packageManager.canRequestPackageInstalls()) {
+            toast("Allow RipCore to install updates, then tap again")
+            return startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+        }
+        toast("Checking for updates…")
+        val result = withContext(Dispatchers.IO) { runCatching {
+            val j = JSONObject(URL("https://api.github.com/repos/$repo/releases/latest").readText())
+            if (!newer(j.getString("tag_name").removePrefix("v"), BuildConfig.VERSION_NAME)) return@runCatching null
+            val assets = j.getJSONArray("assets")
+            val apk = (0 until assets.length()).map { assets.getJSONObject(it) }.first { it.getString("name").endsWith(".apk") }
+            val v = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "RipCore-update.apk")
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+            }
+            val u = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+            contentResolver.openOutputStream(u)!!.use { o -> URL(apk.getString("browser_download_url")).openStream().use { it.copyTo(o) } }
+            u
+        } }
+        if (result.isFailure) { Report.log(this, "Update: ${result.exceptionOrNull()}"); return toast("Update failed. Is there a published release?") }
+        val u = result.getOrNull() ?: return toast("You have the latest version")
+        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+
+    private fun newer(a: String, b: String): Boolean {
+        val x = a.split('.').map { it.toIntOrNull() ?: 0 }; val y = b.split('.').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val d = x.getOrElse(i) { 0 } - y.getOrElse(i) { 0 }
+            if (d != 0) return d > 0
+        }
+        return false
     }
 }
