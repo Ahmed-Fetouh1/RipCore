@@ -16,12 +16,13 @@ Add the output as the repository secret `KEYSTORE_B64` and the password as `KEYS
 Then push a tag such as `v1.0.1`. Without the key, new APKs cannot install over old ones.
 
 ## Use
+- Sign in to Instagram in the app to get full carousels and reels. The session stays on your phone.
 - Share a link from any app to SmartSaver.
 - Or copy a link and tap the **Save copied link** tile (edit your control center to add it).
 
 ## Limits
 - Private, login-only and DRM-protected content does not download.
-- Photos: direct image links or a page's public preview image only (no carousels).
+- All photos of a post: signed-in Instagram only. Elsewhere, one preview image.
 - Only download content you own or have permission to save. Some platforms forbid downloading in their terms.
 
 Support: open a GitHub issue.
