@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-val tag = System.getenv("VERSION")?.removePrefix("v") ?: "3.1.0"
+val tag = System.getenv("VERSION")?.removePrefix("v") ?: "3.2.0"
 val keystore = System.getenv("KEYSTORE_FILE")
 android {
     namespace = "app.ripcore"
@@ -39,4 +39,5 @@ dependencies {
     val ytdl = "0.18.1"
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdl")
+    implementation("io.github.junkfood02.youtubedl-android:aria2c:$ytdl")
 }

@@ -8,15 +8,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.work.*
 import com.yausername.ffmpeg.FFmpeg
+import com.yausername.aria2c.Aria2c
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
 
 object Engine {
     private val updating = Any()
 
+    fun instagramSignedIn() = CookieManager.getInstance().getCookie("https://www.instagram.com")?.contains("sessionid=") == true
+
     @Synchronized private fun init(app: Context) {
         YoutubeDL.getInstance().init(app)
         FFmpeg.getInstance().init(app)
+        Aria2c.getInstance().init(app)
     }
 
     // Downloads wait for an update only the first time or after a failure

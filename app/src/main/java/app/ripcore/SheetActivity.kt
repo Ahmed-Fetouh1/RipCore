@@ -55,6 +55,13 @@ class SheetActivity : ComponentActivity() {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val l = link
                     val id = job
+                    if (l != null && "instagram.com" in l && !Engine.instagramSignedIn()) {
+                        Text("Instagram is not connected. Stories, sounds and photo posts need sign-in.")
+                        Button({
+                            startActivity(Intent(this@SheetActivity, LoginActivity::class.java).putExtra("url", "https://www.instagram.com/accounts/login/"))
+                            finish()
+                        }) { Text("Sign in to Instagram") }
+                    }
                     if (l == null) Text("Copy a link first, then tap RipCore again.")
                     else if (id == null) {
                         val kind = when {

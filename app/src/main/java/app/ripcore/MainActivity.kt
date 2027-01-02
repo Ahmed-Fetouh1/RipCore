@@ -29,6 +29,7 @@ private val modes = listOf("auto" to "Auto", "1080" to "1080p", "720" to "720p",
 
 class MainActivity : ComponentActivity() {
     private var link by mutableStateOf("")
+    private var connected by mutableStateOf(false)
     private val prefs by lazy { getSharedPreferences("s", MODE_PRIVATE) }
 
     override fun onCreate(state: Bundle?) {
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
     // Opening the app clears notifications, the icon badge and finished entries
     override fun onResume() {
         super.onResume()
+        connected = Engine.instagramSignedIn()
         getSystemService(NotificationManager::class.java).cancelAll()
         WorkManager.getInstance(this).pruneWork()
     }
@@ -100,7 +102,7 @@ class MainActivity : ComponentActivity() {
                 }) { Text("Cancel") }
             }
             HorizontalDivider()
-            Text("Sign in (needed for most Instagram posts)")
+            Text(if (connected) "✅ Instagram connected" else "⚠️ Instagram not connected. Sign in to get stories, sounds and all photos.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ signIn("https://www.instagram.com/accounts/login/") }) { Text("Instagram") }
                 OutlinedButton({ signIn("https://m.facebook.com/login/") }) { Text("Facebook") }

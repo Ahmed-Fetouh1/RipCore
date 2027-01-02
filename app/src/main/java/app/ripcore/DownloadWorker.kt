@@ -70,9 +70,10 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
         val highlight = find("""instagram\.com/stories/highlights/(\d+)""", url)
         val story = find("""instagram\.com/stories/([\w.]+)(?:/(\d+))?""", url)
         val code = find("""instagram\.com/(?:[^/]+/)?(?:p|reel|reels|tv)/(?!audio)([\w-]+)""", url)?.get(1)
-        val signedIn = Engine.cookies(applicationContext) != null
+        val signedIn = Engine.instagramSignedIn()
         if (Regex("""t\.me/(?!(?:c/)?[\w]+/\d+$)""").containsMatchIn(url)) error("Telegram stories and profiles are not supported yet. Public channel post links work.")
         if ((audio != null || highlight != null || story != null) && !signedIn) error("login required")
+        if (code != null && "/p/" in url && !signedIn) error("login required")
         when {
             audio != null -> sound(audio[1], mode, dir)
             highlight != null -> reel("highlight:${highlight[1]}", mode, dir)
@@ -90,7 +91,7 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
             mode == "photo" -> if ("facebook.com" in url) facebookPhotos(url, dir) else photo(url, dir)
             else -> try { media(url, mode, dir, "%(title).80B [%(id)s]") } catch (e: Exception) {
                 val noVideo = listOf("no video", "Unsupported URL", "No video formats", "Cannot parse").any { e.message.orEmpty().contains(it, true) }
-                if (mode != "auto" || !noVideo) throw e
+                if (mode != "auto" || !noVideo || code != null) throw e
                 if ("facebook.com" in url) facebookPhotos(url, dir) else photo(url, dir)
             }
         }
@@ -175,6 +176,7 @@ class DownloadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
         r.addOption("--no-playlist")
         r.addOption("--no-mtime")
         r.addOption("--concurrent-fragments", "8")
+        r.addOption("--downloader", "libaria2c.so")
         Engine.cookies(applicationContext)?.let { r.addOption("--cookies", it.absolutePath) }
         if (mode == "mp3" || mode == "m4a") { r.addOption("-x"); r.addOption("--audio-format", mode) }
         else {
